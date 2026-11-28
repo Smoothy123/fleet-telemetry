@@ -49,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
         heartbeat_period: Duration::from_secs(args.heartbeat_secs),
         duplicate_rate: args.duplicate_rate,
         overheat_rate: args.overheat_rate,
+        boot_id: boot_id(),
     });
 
     let reporter = tokio::spawn(report_stats(Arc::clone(&stats), shutdown.clone()));
@@ -72,8 +73,26 @@ async fn main() -> anyhow::Result<()> {
     }
     info!(spawned = vehicles.len(), "ramp-up complete");
 
-    // Start the duration timer only after ramp-up, so a "60 s" run really has
-    // all vehicles publishing for 60 s.
+    // Wait until every vehicle has actually *connected*, not just been
+    // spawned. Under a connection storm some CONNECTs fail and retry with
+    // backoff. Starting the timer before they're in would make a "60 s run"
+    // partly a ramp-up measurement.
+    let target = u64::try_from(vehicles.len()).unwrap_or(u64::MAX);
+    let ramp_started = tokio::time::Instant::now();
+    while stats.connects.load(std::sync::atomic::Ordering::Relaxed) < target
+        && ramp_started.elapsed() < Duration::from_secs(120)
+        && !shutdown.is_cancelled()
+    {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    info!(
+        connected = stats.connects.load(std::sync::atomic::Ordering::Relaxed),
+        waited_ms = u64::try_from(ramp_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "vehicles connected"
+    );
+
+    // Start the duration timer only now, so a "60 s" run really has all
+    // vehicles publishing for 60 s.
     if let Some(secs) = args.duration_secs {
         let token = shutdown.clone();
         tokio::spawn(async move {
@@ -116,6 +135,15 @@ async fn main() -> anyhow::Result<()> {
         anyhow::bail!("{failed} vehicle task(s) failed");
     }
     Ok(())
+}
+
+/// A real vehicle would persist a boot counter in flash. The simulator uses
+/// seconds since 2023-11-14 (a custom epoch), which increases on every
+/// restart and stays within 31 bits for ~68 years.
+fn boot_id() -> u32 {
+    const EPOCH_SECS: i64 = 1_700_000_000;
+    let secs = (fleet_core::now_millis() / 1000).saturating_sub(EPOCH_SECS);
+    u32::try_from(secs.max(0)).unwrap_or(u32::MAX)
 }
 
 async fn report_stats(stats: Arc<Stats>, shutdown: tokio_util::sync::CancellationToken) {

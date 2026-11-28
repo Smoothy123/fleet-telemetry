@@ -33,6 +33,9 @@ pub struct AppState {
 pub struct Api {
     pub state: AppState,
     tasks: Vec<JoinHandle<()>>,
+    /// Stops the command publisher. Cancelled in `wait()`, *after* the HTTP
+    /// server has finished, so in-flight requests can still publish.
+    publisher_stop: CancellationToken,
 }
 
 impl Api {
@@ -41,12 +44,26 @@ impl Api {
         opts.set_keep_alive(Duration::from_secs(30))
             .set_clean_session(!cfg.persistent_session)
             .set_manual_acks(true);
-        let (mqtt, eventloop) = AsyncClient::new(opts, 1000);
+        // Consuming connection: subscribes to acks and PUBACKs them.
+        let (consumer, eventloop) = AsyncClient::new(opts, 1000);
         let connected = Arc::new(AtomicBool::new(false));
+
+        // Publishing connection: commands only. Kept separate so a burst of
+        // commands (e.g. an OTA rollout) can't hold back the consumer's
+        // PUBACKs (see fleet_runtime::mqtt).
+        let publisher_stop = CancellationToken::new();
+        let mut pub_opts = MqttOptions::new(
+            format!("{}-pub", cfg.client_id),
+            &cfg.mqtt_host,
+            cfg.mqtt_port,
+        );
+        pub_opts.set_keep_alive(Duration::from_secs(30));
+        let (mqtt, publisher_task) =
+            fleet_runtime::mqtt::spawn_publisher(pub_opts, 10_000, publisher_stop.clone());
 
         let eventloop_task = tokio::spawn(mqtt::run_eventloop(
             eventloop,
-            mqtt.clone(),
+            consumer,
             db.clone(),
             Arc::clone(&connected),
             shutdown.clone(),
@@ -64,7 +81,8 @@ impl Api {
                 mqtt_connected: connected,
                 offline_after,
             },
-            tasks: vec![eventloop_task, sweeper],
+            tasks: vec![eventloop_task, sweeper, publisher_task],
+            publisher_stop,
         }
     }
 
@@ -72,8 +90,10 @@ impl Api {
         routes::router(self.state.clone())
     }
 
-    /// Waits for the background tasks to finish (after shutdown).
+    /// Waits for the background tasks to finish. Call after shutdown, once the
+    /// HTTP server has stopped.
     pub async fn wait(self) {
+        self.publisher_stop.cancel();
         for task in self.tasks {
             if let Err(e) = task.await {
                 warn!(error = %e, "background task panicked");

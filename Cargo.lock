@@ -536,6 +536,7 @@ name = "fleet-runtime"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "rumqttc",
  "tokio",
  "tokio-util",
  "tracing",

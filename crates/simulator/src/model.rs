@@ -9,6 +9,19 @@ use fleet_core::{EpochMillis, Telemetry};
 use rand::{Rng, RngExt};
 
 const MAX_SPEED_KMH: f64 = 120.0;
+
+/// Builds the first msg_id of a boot: `boot_id << 32 | 1`.
+///
+/// The ingestor dedups on (vehicle_id, msg_id). A plain counter that
+/// restarts at 1 after a reboot would collide with the previous boot's ids,
+/// and every new message would be silently dropped as a "duplicate". (This
+/// happened: re-running the Compose demo stored nothing.) Putting a boot id in
+/// the high 32 bits keeps ids unique across reboots and increasing, while the
+/// low 32 bits still count messages within a boot (gaps = loss). `boot_id` is
+/// masked to 31 bits so msg_id always fits Postgres BIGINT (i64).
+pub fn first_msg_id(boot_id: u32) -> u64 {
+    (u64::from(boot_id & 0x7FFF_FFFF) << 32) | 1
+}
 /// Roughly how many km one degree of latitude spans.
 const KM_PER_DEG: f64 = 111.0;
 
@@ -31,10 +44,10 @@ impl VehicleModel {
     /// Starts somewhere around Bengaluru. Battery starts between 15% and 100%,
     /// so some vehicles begin near the low-battery threshold and alerts show
     /// up quickly in demos.
-    pub fn new<R: Rng>(vehicle_id: String, rng: &mut R) -> Self {
+    pub fn new<R: Rng>(vehicle_id: String, boot_id: u32, rng: &mut R) -> Self {
         Self {
             vehicle_id,
-            next_msg_id: 1,
+            next_msg_id: first_msg_id(boot_id),
             lat: 12.97 + rng.random_range(-0.1..0.1),
             lon: 77.59 + rng.random_range(-0.1..0.1),
             heading_rad: rng.random_range(0.0..std::f64::consts::TAU),
@@ -144,10 +157,10 @@ mod tests {
     #[test]
     fn msg_ids_are_sequential_and_values_stay_in_range() {
         let mut rng = StdRng::seed_from_u64(7);
-        let mut v = VehicleModel::new("veh-0001".into(), &mut rng);
+        let mut v = VehicleModel::new("veh-0001".into(), 0, &mut rng);
         for i in 1..=10_000u64 {
             let t = v.step(&mut rng, 1.0, 1_000 * i64::try_from(i).unwrap());
-            assert_eq!(t.msg_id, i);
+            assert_eq!(t.msg_id, i, "boot 0: low bits count from 1");
             assert!(
                 (0.0..=MAX_SPEED_KMH).contains(&t.speed),
                 "speed {}",
@@ -164,7 +177,7 @@ mod tests {
     fn same_seed_gives_same_run() {
         let run = |seed| {
             let mut rng = StdRng::seed_from_u64(seed);
-            let mut v = VehicleModel::new("v".into(), &mut rng);
+            let mut v = VehicleModel::new("v".into(), 7, &mut rng);
             (0..100)
                 .map(|i| v.step(&mut rng, 1.0, i))
                 .collect::<Vec<_>>()
@@ -176,12 +189,35 @@ mod tests {
     #[test]
     fn overheating_vehicle_crosses_90c() {
         let mut rng = StdRng::seed_from_u64(3);
-        let mut v = VehicleModel::new("v".into(), &mut rng);
+        let mut v = VehicleModel::new("v".into(), 0, &mut rng);
         v.set_overheating(true);
         let max = (0..120)
             .map(|i| v.step(&mut rng, 1.0, i).temp_c)
             .fold(f64::MIN, f64::max);
         assert!(max > 90.0, "max temp {max}");
+    }
+
+    #[test]
+    fn msg_ids_do_not_collide_across_reboots_and_fit_bigint() {
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut boot1 = VehicleModel::new("v".into(), 100, &mut rng);
+        let mut boot2 = VehicleModel::new("v".into(), 101, &mut rng);
+        let a: Vec<u64> = (0..1000)
+            .map(|i| boot1.step(&mut rng, 1.0, i).msg_id)
+            .collect();
+        let b: Vec<u64> = (0..1000)
+            .map(|i| boot2.step(&mut rng, 1.0, i).msg_id)
+            .collect();
+        assert!(
+            a.iter().all(|id| !b.contains(id)),
+            "a reboot must not reuse ids"
+        );
+        assert!(b[0] > a[999], "ids keep increasing across reboots");
+        assert_eq!(b[1] - b[0], 1, "sequential within a boot");
+        assert!(
+            i64::try_from(first_msg_id(u32::MAX)).is_ok(),
+            "always fits BIGINT"
+        );
     }
 
     #[test]

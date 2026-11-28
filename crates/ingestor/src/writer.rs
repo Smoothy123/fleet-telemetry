@@ -36,12 +36,20 @@ use crate::mqtt::{Inbound, InboundKind};
 
 pub struct Writer {
     pub pool: PgPool,
+    /// The *consuming* connection, used only to PUBACK.
     pub client: AsyncClient,
+    /// A separate publish-only connection for alerts (see
+    /// fleet_runtime::mqtt for why it must be separate).
+    pub alerts: AsyncClient,
     pub rx: mpsc::Receiver<Inbound>,
     pub generation: Arc<AtomicU64>,
     pub metrics: Arc<Metrics>,
     pub batch_max: usize,
     pub linger: Duration,
+    /// How many un-acked QoS 1 messages the broker will have in flight to us
+    /// (rumqttd 0.19: hardcoded 100). Once a batch holds that many, no more
+    /// will arrive until we ack, so lingering further is pure waste.
+    pub broker_window: usize,
     pub shutdown: CancellationToken,
     pub engine: Engine,
 }
@@ -82,10 +90,16 @@ impl Writer {
             }
             // Then linger briefly to fill the batch: fewer, larger
             // transactions mean much higher throughput for a few ms of
-            // latency.
+            // latency. But stop as soon as the batch holds a full broker
+            // window of un-acked QoS 1 messages. The broker won't send more
+            // until we ack, so waiting longer just adds dead time.
+            //
+            // The 4x load test showed why this matters. With a 100-message
+            // window and a 50 ms linger, every cycle sat idle for ~45 ms and
+            // throughput capped at ~1,600 msg/s.
             let deadline = Instant::now() + self.linger;
             let mut closed = false;
-            while batch.len() < self.batch_max {
+            while batch.len() < self.batch_max && unacked(&batch) < self.broker_window {
                 // Computed first: `recv_many(&mut batch, .. batch.len())`
                 // would borrow `batch` mutably and immutably at once.
                 let room = self.batch_max - batch.len();
@@ -240,26 +254,31 @@ impl Writer {
     /// a transactional outbox, which is the same pattern as reliably emitting
     /// payment webhooks.
     async fn handle_alerts(&self, alerts: Vec<Alert>) {
-        for alert in alerts {
-            match self.store_alert(&alert).await {
-                Ok(true) => {}
-                Ok(false) => continue, // already in that state: nothing to announce
-                Err(e) => {
-                    inc(&self.metrics.alert_db_errors);
-                    error!(vehicle = %alert.vehicle_id, kind = %alert.kind, error = %e, "could not persist alert");
-                    continue;
-                }
+        if alerts.is_empty() {
+            return;
+        }
+        let changed = match self.store_alerts(&alerts).await {
+            Ok(changed) => changed,
+            Err(e) => {
+                add(&self.metrics.alert_db_errors, alerts.len() as u64);
+                error!(count = alerts.len(), error = %e, "could not persist alerts");
+                return;
+            }
+        };
+        for (alert, changed) in alerts.iter().zip(changed) {
+            if !changed {
+                continue; // already in that state: nothing to announce
             }
             match alert.state {
                 AlertState::Raised => inc(&self.metrics.alerts_raised),
                 AlertState::Cleared => inc(&self.metrics.alerts_cleared),
             }
-            info!(vehicle = %alert.vehicle_id, kind = %alert.kind, state = ?alert.state, message = %alert.message, "alert");
+            info!(vehicle = %alert.vehicle_id, kind = %alert.kind, state = ?alert.state, detail = %alert.message, "alert");
 
-            let published = serde_json::to_vec(&alert)
+            let published = serde_json::to_vec(alert)
                 .map_err(|e| e.to_string())
                 .and_then(|payload| {
-                    self.client
+                    self.alerts
                         .try_publish(
                             topics::alerts(&alert.vehicle_id),
                             QoS::AtLeastOnce,
@@ -275,18 +294,29 @@ impl Writer {
         }
     }
 
-    /// Returns whether the row changed. Retries briefly, since alerts are
-    /// rare and worth a couple of attempts.
-    async fn store_alert(&self, alert: &Alert) -> Result<bool, sqlx::Error> {
+    /// Persists all transitions in ONE transaction and returns, per alert,
+    /// whether it changed a row.
+    ///
+    /// One transaction, not one per alert: each commit waits for a disk sync
+    /// (WAL fsync). When 2,000 vehicles go offline at once, 2,000 separate
+    /// commits inline in this loop stalled telemetry for seconds. The load
+    /// test showed it as a p99 latency spike. Each apply is idempotent, so
+    /// retrying the whole transaction is safe.
+    async fn store_alerts(&self, alerts: &[Alert]) -> Result<Vec<bool>, sqlx::Error> {
         let mut attempt = 0;
         loop {
             let result = async {
-                let mut conn = self.pool.acquire().await?;
-                fleet_db::alerts::apply(&mut conn, alert).await
+                let mut tx = self.pool.begin().await?;
+                let mut changed = Vec::with_capacity(alerts.len());
+                for alert in alerts {
+                    changed.push(fleet_db::alerts::apply(&mut tx, alert).await?.is_some());
+                }
+                tx.commit().await?;
+                Ok::<_, sqlx::Error>(changed)
             }
             .await;
             match result {
-                Ok(changed) => return Ok(changed.is_some()),
+                Ok(changed) => return Ok(changed),
                 Err(e) if attempt >= 2 => return Err(e),
                 Err(_) => {
                     attempt += 1;
@@ -327,6 +357,15 @@ impl Writer {
             }
         }
     }
+}
+
+/// QoS 1 messages in the batch: the ones holding a slot in the broker's
+/// inflight window until we ack them.
+fn unacked(batch: &[Inbound]) -> usize {
+    batch
+        .iter()
+        .filter(|m| m.publish.qos != QoS::AtMostOnce)
+        .count()
 }
 
 fn note_seen(seen: &mut BTreeMap<String, DateTime<Utc>>, vehicle_id: &str, at: DateTime<Utc>) {

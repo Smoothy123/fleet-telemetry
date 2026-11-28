@@ -1,6 +1,8 @@
 //! Runtime plumbing shared by every binary. This lives apart from
 //! `fleet-core` so the pure crates never pull in tokio.
 
+pub mod mqtt;
+
 use std::io::IsTerminal;
 
 use anyhow::Context;

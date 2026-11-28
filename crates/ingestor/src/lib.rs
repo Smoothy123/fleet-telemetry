@@ -46,9 +46,21 @@ pub async fn run(
         .set_manual_acks(true);
     let (client, eventloop) = AsyncClient::new(opts, MQTT_REQUEST_CAP);
 
+    // Alerts go out on their own connection so a burst of them can never hold
+    // back the PUBACKs on the consuming connection. The publisher stops after
+    // the writer (its only user) is done.
+    let writer_done = CancellationToken::new();
+    let mut pub_opts = MqttOptions::new(
+        format!("{}-pub", cfg.client_id),
+        &cfg.mqtt_host,
+        cfg.mqtt_port,
+    );
+    pub_opts.set_keep_alive(Duration::from_secs(30));
+    let (alerts, publisher_task) =
+        fleet_runtime::mqtt::spawn_publisher(pub_opts, MQTT_REQUEST_CAP, writer_done.clone());
+
     let (tx, rx) = mpsc::channel(cfg.channel_capacity());
     let generation = Arc::new(AtomicU64::new(0));
-    let writer_done = CancellationToken::new();
 
     let mqtt_task = tokio::spawn(mqtt::run(
         eventloop,
@@ -63,11 +75,13 @@ pub async fn run(
     let writer = writer::Writer {
         pool,
         client,
+        alerts,
         rx,
         generation,
         metrics,
         batch_max: cfg.batch_max(),
         linger: cfg.linger(),
+        broker_window: cfg.broker_window(),
         shutdown,
         engine,
     };
@@ -78,9 +92,11 @@ pub async fn run(
         writer.run().await;
     });
 
-    let (mqtt_res, writer_res) = tokio::join!(mqtt_task, writer_task);
+    let (mqtt_res, writer_res, publisher_res) =
+        tokio::join!(mqtt_task, writer_task, publisher_task);
     mqtt_res.context("mqtt task panicked")?;
     writer_res.context("writer task panicked")?;
+    publisher_res.context("alert publisher panicked")?;
     Ok(())
 }
 

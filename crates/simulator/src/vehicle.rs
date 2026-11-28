@@ -41,6 +41,8 @@ pub struct Settings {
     pub heartbeat_period: Duration,
     pub duplicate_rate: f64,
     pub overheat_rate: f64,
+    /// Identifies this "boot" of the vehicles; see `model::first_msg_id`.
+    pub boot_id: u32,
 }
 
 /// How many requests can wait between the publisher and the event loop.
@@ -113,7 +115,7 @@ async fn publish_loop(
     // StdRng (not `rand::rng()`) because the thread-local RNG can't be held
     // across an `.await`: the task may move to another thread at each await.
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut model = VehicleModel::new(vehicle_id.to_owned(), &mut rng);
+    let mut model = VehicleModel::new(vehicle_id.to_owned(), settings.boot_id, &mut rng);
     if settings.overheat_rate > 0.0 && rng.random_bool(settings.overheat_rate) {
         info!(vehicle = %vehicle_id, "fault injected: overheating");
         model.set_overheating(true);

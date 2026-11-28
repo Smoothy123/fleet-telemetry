@@ -20,9 +20,13 @@ next_connection_delay_ms = 1
     [v4.1.connections]
     connection_timeout_ms = 60000
     max_payload_size = 20480
-    # Max QoS 1 messages sent to a client but not yet acked. This matters for
-    # the ingestor (Phase 2), which acks only after the DB commit, so it caps
-    # how many messages the ingestor can hold in one batch.
+    # NOTE: despite the name, in rumqttd 0.19 this does NOT limit deliveries to
+    # subscribers. That window is a hardcoded constant (MAX_INFLIGHT = 100 in
+    # src/router/iobufs.rs), confirmed by a probe that never acks: exactly 100
+    # messages arrive. The ingestor acks only after commit, so its throughput
+    # ceiling is ~100 / (cycle time). Hence it flushes as soon as it holds 100
+    # un-acked messages (BROKER_INFLIGHT_WINDOW) instead of waiting out its
+    # linger.
     max_inflight_count = 100
     dynamic_filters = true
 

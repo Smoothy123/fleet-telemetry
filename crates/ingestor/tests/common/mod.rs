@@ -39,6 +39,7 @@ pub fn test_config(client_id: &str, persistent: bool) -> Config {
         db_max_connections: 5,
         batch_max: 100,
         batch_linger_ms: 20,
+        broker_inflight_window: 100,
         channel_capacity: 1000,
         metrics_addr: "127.0.0.1:0".parse().unwrap(),
         low_battery_pct: 20.0,

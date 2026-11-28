@@ -40,6 +40,12 @@ pub struct Config {
     #[arg(long, env = "BATCH_LINGER_MS", default_value_t = 50)]
     pub batch_linger_ms: u64,
 
+    /// The broker's per-subscriber inflight window for QoS 1 (rumqttd 0.19
+    /// hardcodes 100). The writer flushes early once a batch holds this many
+    /// un-acked messages, since none will arrive until it acks.
+    #[arg(long, env = "BROKER_INFLIGHT_WINDOW", default_value_t = 100, value_parser = clap::value_parser!(u64).range(1..))]
+    pub broker_inflight_window: u64,
+
     /// Bounded queue between the MQTT loop and the DB writer. When it's full,
     /// the MQTT loop stops reading from the broker: that's the backpressure.
     #[arg(long, env = "CHANNEL_CAPACITY", default_value_t = 2000, value_parser = clap::value_parser!(u64).range(1..))]
@@ -90,6 +96,10 @@ impl Config {
     /// huge value on a 32-bit target can't panic.
     pub fn batch_max(&self) -> usize {
         usize::try_from(self.batch_max).unwrap_or(usize::MAX)
+    }
+
+    pub fn broker_window(&self) -> usize {
+        usize::try_from(self.broker_inflight_window).unwrap_or(usize::MAX)
     }
 
     pub fn channel_capacity(&self) -> usize {

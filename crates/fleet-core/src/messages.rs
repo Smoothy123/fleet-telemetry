@@ -15,8 +15,10 @@ use crate::EpochMillis;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Telemetry {
     pub vehicle_id: String,
-    /// Per-vehicle sequence number, increasing by 1 per new sample. A replayed
-    /// (duplicate) message reuses the original `msg_id`.
+    /// Per-vehicle message id: `boot_id << 32 | sequence`. The sequence
+    /// increases by 1 per new sample; the boot id keeps ids unique when a
+    /// device reboots and its counter restarts. A replayed (duplicate)
+    /// message reuses the original `msg_id`.
     pub msg_id: u64,
     /// When the device took the sample (device clock, epoch ms).
     pub ts: EpochMillis,
