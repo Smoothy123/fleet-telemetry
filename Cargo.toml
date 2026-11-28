@@ -32,6 +32,9 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal",
 tokio-util = "0.7.20"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+# Test-only: drive an axum Router in-process with `oneshot`.
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

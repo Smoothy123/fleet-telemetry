@@ -7,6 +7,7 @@
 //! function works inside or outside a transaction.
 
 pub mod alerts;
+pub mod commands;
 pub mod telemetry;
 pub mod vehicles;
 
