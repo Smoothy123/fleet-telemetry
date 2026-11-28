@@ -1,0 +1,17 @@
+[package]
+name = "fleet-runtime"
+description = "Process plumbing shared by the binaries: logging setup and graceful shutdown."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

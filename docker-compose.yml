@@ -1,0 +1,43 @@
+# Local infrastructure. Phase 5 adds the app services, so one
+# `docker compose up` runs everything.
+name: fleet-telemetry
+
+services:
+  broker:
+    image: bytebeamio/rumqttd:latest
+    # The published image is amd64-only. On Apple Silicon it runs under
+    # emulation, which affects throughput numbers (noted in the README).
+    platform: linux/amd64
+    command: ["-c", "/etc/rumqttd/rumqttd.toml"]
+    volumes:
+      - ./docker/rumqttd.toml:/etc/rumqttd/rumqttd.toml:ro
+    ports:
+      - "1883:1883" # MQTT
+      - "3030:3030" # rumqttd console (HTTP)
+    healthcheck:
+      # busybox nc ships in the alpine-based image. 127.0.0.1, not
+      # "localhost": that resolves to ::1 and the broker listens on IPv4 only.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "1883"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: fleet
+      POSTGRES_PASSWORD: fleet # local dev only
+      POSTGRES_DB: fleet
+    ports:
+      - "5432:5432"
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql/<major>/
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fleet -d fleet"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  pgdata:

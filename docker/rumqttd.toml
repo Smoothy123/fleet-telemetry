@@ -1,0 +1,30 @@
+# rumqttd 0.19 broker config. Trimmed from `rumqttd generate-config`;
+# only the MQTT v3.1.1 listener we use is kept.
+id = 0
+
+[router]
+id = 0
+max_connections = 10010
+# Max packets the router hands to one connection per iteration.
+max_outgoing_packet_count = 200
+# The router stores messages in an in-memory commit log split into segments.
+max_segment_size = 104857600
+max_segment_count = 10
+
+# MQTT 3.1.1 (rumqttc's default protocol) on the standard port.
+[v4.1]
+name = "v4-1"
+listen = "0.0.0.0:1883"
+# Pause between accepting connections; limits the connect rate to ~1,000/s.
+next_connection_delay_ms = 1
+    [v4.1.connections]
+    connection_timeout_ms = 60000
+    max_payload_size = 20480
+    # Max QoS 1 messages sent to a client but not yet acked. This matters for
+    # the ingestor (Phase 2), which acks only after the DB commit, so it caps
+    # how many messages the ingestor can hold in one batch.
+    max_inflight_count = 100
+    dynamic_filters = true
+
+[console]
+listen = "0.0.0.0:3030"

@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Versions are declared once here; crates opt in with `foo.workspace = true`.
+# This keeps every crate on the same version of shared dependencies.
+[workspace.dependencies]
+fleet-core = { path = "crates/fleet-core" }
+fleet-runtime = { path = "crates/fleet-runtime" }
+
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+rand = { version = "0.10.4", default-features = false, features = ["std", "std_rng"] }
+rumqttc = "0.25.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }
+tokio-util = "0.7.20"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# "No unwrap() in non-test code" is enforced by the compiler, not by review.
+# clippy.toml allows these inside #[test] code.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
