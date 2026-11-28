@@ -357,3 +357,7 @@ The first 4× run **stored only 17,530 of 252,566 messages**. Working through it
    needs progress reporting (downloading → installing → rebooted → healthy on the new version,
    checked through telemetry), signed artifacts, resumable downloads, more stages (1% → 10% →
    50% → 100%) with soak time between them, and automatic rollback.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
