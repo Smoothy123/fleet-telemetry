@@ -1,6 +1,15 @@
-# Local infrastructure. Phase 5 adds the app services, so one
-# `docker compose up` runs everything.
+# The whole pipeline: `docker compose up --build`
+#
+#   simulator ──MQTT──▶ broker (rumqttd) ──▶ ingestor ──▶ postgres ◀── api :8080
+#        ▲                  │  ▲                │ alerts/{id}            │
+#        └── commands ──────┘  └────────────────┴──── acks ◀─────────────┘
 name: fleet-telemetry
+
+# Shared by the three app services: same image (one build, cached layers),
+# different `command`.
+x-app: &app
+  build: .
+  restart: unless-stopped
 
 services:
   broker:
@@ -38,6 +47,56 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+
+  ingestor:
+    <<: *app
+    command: ["ingestor"]
+    environment:
+      MQTT_HOST: broker
+      DATABASE_URL: postgres://fleet:fleet@postgres:5432/fleet
+      OFFLINE_AFTER_SECS: "30"
+    ports:
+      - "9100:9100" # /metrics, /healthz, /readyz
+    depends_on:
+      broker: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    # Time to drain: stop intake, flush the last batch, ack, disconnect.
+    stop_grace_period: 20s
+    healthcheck: &http-ready
+      # The slim image has no curl, so use bash's /dev/tcp for a raw HTTP
+      # GET of /readyz.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9100 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  api:
+    <<: *app
+    command: ["api"]
+    environment:
+      MQTT_HOST: broker
+      DATABASE_URL: postgres://fleet:fleet@postgres:5432/fleet
+      OFFLINE_AFTER_SECS: "30"
+    ports:
+      - "8080:8080"
+    depends_on:
+      broker: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      <<: *http-ready
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+
+  simulator:
+    <<: *app
+    command: ["simulator"]
+    environment:
+      MQTT_HOST: broker
+      SIM_VEHICLES: "50"
+      SIM_DUPLICATE_RATE: "0.02"
+      SIM_OVERHEAT_RATE: "0.1"
+    depends_on:
+      # Start publishing only once the ingestor is subscribed.
+      ingestor: { condition: service_healthy }
 
 volumes:
   pgdata:

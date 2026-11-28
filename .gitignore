@@ -1,3 +1,5 @@
 /target
 .env
 *.log
+# Raw load-test output (logs, metrics dumps). Curated numbers live in the README.
+/loadtest/results/
