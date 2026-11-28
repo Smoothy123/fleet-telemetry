@@ -12,9 +12,15 @@ publish = false
 # This keeps every crate on the same version of shared dependencies.
 [workspace.dependencies]
 fleet-core = { path = "crates/fleet-core" }
+fleet-db = { path = "crates/fleet-db" }
 fleet-runtime = { path = "crates/fleet-runtime" }
 
 anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+# Runtime-checked queries (no `query!` macros), so building doesn't need a live
+# database. `macros` is still needed for FromRow derive, migrate! and sqlx::test.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "chrono", "uuid", "json"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 rand = { version = "0.10.4", default-features = false, features = ["std", "std_rng"] }
 rumqttc = "0.25.1"

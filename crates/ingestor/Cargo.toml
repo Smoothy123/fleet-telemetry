@@ -1,0 +1,25 @@
+[package]
+name = "ingestor"
+description = "MQTT -> validate -> batch -> Postgres (deduplicated), with ack-after-commit."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+clap.workspace = true
+fleet-core.workspace = true
+fleet-db.workspace = true
+fleet-runtime.workspace = true
+rumqttc.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

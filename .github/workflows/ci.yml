@@ -37,3 +37,19 @@ jobs:
 
       - name: Unit tests
         run: cargo test --workspace --locked
+
+      # Same compose file and broker config as local development, so CI tests
+      # against exactly what developers run. (GitHub service containers can't
+      # mount repo files, and rumqttd needs its config file.)
+      - name: Start broker and Postgres
+        run: docker compose up -d --wait broker postgres
+
+      - name: Integration tests (real rumqttd + Postgres)
+        env:
+          DATABASE_URL: postgres://fleet:fleet@localhost:5432/fleet
+          MQTT_HOST: localhost
+        run: cargo test --workspace --locked -- --ignored
+
+      - name: Broker and DB logs on failure
+        if: failure()
+        run: docker compose logs --tail 200

@@ -6,9 +6,11 @@
 
 pub mod messages;
 pub mod topics;
+pub mod validate;
 
 pub use messages::{AckStatus, Command, CommandAck, Heartbeat, Telemetry};
 pub use topics::{MessageKind, TopicError, VehicleTopic};
+pub use validate::ValidationError;
 
 /// Milliseconds since the Unix epoch, the timestamp unit used on the wire.
 ///
