@@ -14,6 +14,7 @@ publish = false
 fleet-core = { path = "crates/fleet-core" }
 fleet-db = { path = "crates/fleet-db" }
 fleet-runtime = { path = "crates/fleet-runtime" }
+rules = { path = "crates/rules" }
 
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }

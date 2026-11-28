@@ -38,6 +38,11 @@ pub struct Args {
     #[arg(long, env = "SIM_DUPLICATE_RATE", default_value_t = 0.0, value_parser = probability)]
     pub duplicate_rate: f64,
 
+    /// Fraction of vehicles (0.0 to 1.0) given a cooling fault, so their
+    /// temperature climbs past 90°C (demos the high_temp alert).
+    #[arg(long, env = "SIM_OVERHEAT_RATE", default_value_t = 0.0, value_parser = probability)]
+    pub overheat_rate: f64,
+
     /// Stop after this many seconds, counted from when the last vehicle has
     /// been started. Runs until Ctrl-C if not set.
     #[arg(long, env = "SIM_DURATION_SECS")]

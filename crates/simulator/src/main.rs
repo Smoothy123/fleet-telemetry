@@ -48,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
         telemetry_period: args.telemetry_period(),
         heartbeat_period: Duration::from_secs(args.heartbeat_secs),
         duplicate_rate: args.duplicate_rate,
+        overheat_rate: args.overheat_rate,
     });
 
     let reporter = tokio::spawn(report_stats(Arc::clone(&stats), shutdown.clone()));

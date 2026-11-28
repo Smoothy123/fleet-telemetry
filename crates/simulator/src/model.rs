@@ -22,6 +22,9 @@ pub struct VehicleModel {
     speed: f64,
     battery_pct: f64,
     temp_c: f64,
+    /// Fault injection: a failing cooling system, for demoing high_temp
+    /// alerts.
+    overheating: bool,
 }
 
 impl VehicleModel {
@@ -38,7 +41,12 @@ impl VehicleModel {
             speed: rng.random_range(0.0..60.0),
             battery_pct: rng.random_range(15.0..100.0),
             temp_c: rng.random_range(25.0..40.0),
+            overheating: false,
         }
+    }
+
+    pub fn set_overheating(&mut self, on: bool) {
+        self.overheating = on;
     }
 
     /// Moves the vehicle forward `dt_secs` and returns the new sample.
@@ -68,7 +76,8 @@ impl VehicleModel {
         self.battery_pct = (self.battery_pct - drain_per_sec * dt_secs).max(0.0);
 
         // Temperature eases toward a speed-dependent target, plus noise.
-        let target = 30.0 + self.speed * 0.45;
+        let fault = if self.overheating { 65.0 } else { 0.0 };
+        let target = 30.0 + self.speed * 0.45 + fault;
         self.temp_c += (target - self.temp_c) * 0.1 + rng.random_range(-0.5..0.5);
 
         let msg_id = self.next_msg_id;
@@ -162,6 +171,17 @@ mod tests {
         };
         assert_eq!(run(42), run(42));
         assert_ne!(run(42), run(43));
+    }
+
+    #[test]
+    fn overheating_vehicle_crosses_90c() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let mut v = VehicleModel::new("v".into(), &mut rng);
+        v.set_overheating(true);
+        let max = (0..120)
+            .map(|i| v.step(&mut rng, 1.0, i).temp_c)
+            .fold(f64::MIN, f64::max);
+        assert!(max > 90.0, "max temp {max}");
     }
 
     #[test]

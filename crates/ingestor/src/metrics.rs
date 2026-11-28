@@ -21,9 +21,14 @@ pub struct Metrics {
     pub ack_errors: AtomicU64,
     pub connects: AtomicU64,
     pub subscribed: AtomicU64,
+    pub alerts_raised: AtomicU64,
+    pub alerts_cleared: AtomicU64,
+    pub alert_db_errors: AtomicU64,
+    pub alert_publish_errors: AtomicU64,
     /// Gauges: current values rather than running totals.
     pub connected: AtomicU64,
     pub queue_depth: AtomicU64,
+    pub rules_vehicles: AtomicU64,
     /// Device timestamp to DB commit, for newly inserted rows.
     pub ingest_latency_ms: Histogram,
     /// Duration of the write transaction for each batch.
@@ -98,6 +103,26 @@ impl Metrics {
                 &self.connects,
                 "Successful MQTT connections",
             ),
+            (
+                "ingest_alerts_raised_total",
+                &self.alerts_raised,
+                "Alert transitions to raised (persisted)",
+            ),
+            (
+                "ingest_alerts_cleared_total",
+                &self.alerts_cleared,
+                "Alert transitions to cleared (persisted)",
+            ),
+            (
+                "ingest_alert_db_errors_total",
+                &self.alert_db_errors,
+                "Alert transitions that failed to persist",
+            ),
+            (
+                "ingest_alert_publish_errors_total",
+                &self.alert_publish_errors,
+                "Alerts persisted but not published to MQTT",
+            ),
         ];
         for (name, value, help) in counters {
             let _ = writeln!(
@@ -116,6 +141,11 @@ impl Metrics {
                 "ingest_queue_depth",
                 &self.queue_depth,
                 "Messages waiting in the MQTT->writer channel",
+            ),
+            (
+                "ingest_rules_vehicles",
+                &self.rules_vehicles,
+                "Vehicles tracked by the rules engine",
             ),
         ];
         for (name, value, help) in gauges {

@@ -14,6 +14,7 @@ clap.workspace = true
 fleet-core.workspace = true
 fleet-db.workspace = true
 fleet-runtime.workspace = true
+rules.workspace = true
 rumqttc.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

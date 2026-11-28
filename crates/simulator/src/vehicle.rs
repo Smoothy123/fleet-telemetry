@@ -40,6 +40,7 @@ pub struct Settings {
     pub telemetry_period: Duration,
     pub heartbeat_period: Duration,
     pub duplicate_rate: f64,
+    pub overheat_rate: f64,
 }
 
 /// How many requests can wait between the publisher and the event loop.
@@ -113,6 +114,10 @@ async fn publish_loop(
     // across an `.await`: the task may move to another thread at each await.
     let mut rng = StdRng::seed_from_u64(seed);
     let mut model = VehicleModel::new(vehicle_id.to_owned(), &mut rng);
+    if settings.overheat_rate > 0.0 && rng.random_bool(settings.overheat_rate) {
+        info!(vehicle = %vehicle_id, "fault injected: overheating");
+        model.set_overheating(true);
+    }
     let mut replay = ReplayBuffer::new(REPLAY_BUFFER_CAP);
 
     let telemetry_topic = topics::telemetry(vehicle_id);

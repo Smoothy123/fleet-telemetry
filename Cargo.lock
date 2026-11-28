@@ -958,6 +958,7 @@ dependencies = [
  "fleet-core",
  "fleet-db",
  "fleet-runtime",
+ "rules",
  "rumqttc",
  "serde_json",
  "sqlx",
@@ -1288,6 +1289,13 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rules"
+version = "0.1.0"
+dependencies = [
+ "fleet-core",
 ]
 
 [[package]]

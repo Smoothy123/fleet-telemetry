@@ -1,0 +1,16 @@
+[package]
+name = "rules"
+description = "Pure alert-rules engine: no I/O, no clock, no async. Inputs in, alerts out."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The only dependency is fleet-core (plain data types). No tokio, no sqlx, no
+# rumqttc, so nothing in this crate *can* do I/O. Purity is enforced by the
+# dependency graph, not by convention.
+[dependencies]
+fleet-core.workspace = true
+
+[lints]
+workspace = true

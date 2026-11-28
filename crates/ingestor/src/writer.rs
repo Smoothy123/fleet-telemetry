@@ -7,9 +7,13 @@
 //!                                                   COMMIT ──▶ PUBACK each message, in order
 //! ```
 //!
-//! This task *owns* the receiver and the batch. Nothing else touches them, so
-//! no locks are needed. That's the advantage of passing messages through a
-//! channel over sharing state behind `Arc<Mutex<..>>`.
+//! After the commit, the *newly inserted* rows (never duplicates) go to the
+//! pure rules engine. Any alerts are stored, then published to
+//! `alerts/{vehicle_id}`.
+//!
+//! This task *owns* the receiver, the batch and the rules engine. Nothing else
+//! touches them, so no locks are needed. That's the advantage of passing
+//! messages through a channel over sharing state behind `Arc<Mutex<..>>`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -17,11 +21,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use fleet_core::{Alert, AlertState, now_millis, topics};
 use fleet_db::telemetry::NewTelemetry;
+use rules::{Engine, Input, Sample};
 use rumqttc::{AsyncClient, Publish, QoS};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
-use tokio::time::Instant;
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
@@ -37,10 +43,13 @@ pub struct Writer {
     pub batch_max: usize,
     pub linger: Duration,
     pub shutdown: CancellationToken,
+    pub engine: Engine,
 }
 
-/// What one committed batch produced, for logging and (in Phase 3) the rules
-/// engine.
+/// How often the rules engine checks for silent (offline) vehicles.
+const RULES_TICK: Duration = Duration::from_secs(1);
+
+/// What one committed batch produced; fed to the rules engine.
 #[derive(Debug, Default)]
 pub struct Committed {
     pub inserted: Vec<NewTelemetry>,
@@ -55,11 +64,21 @@ impl Writer {
         // Allocated once and reused: `drain(..)` empties it but keeps its
         // capacity.
         let mut batch: Vec<Inbound> = Vec::with_capacity(self.batch_max);
+        let mut tick = tokio::time::interval(RULES_TICK);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
-            // Wait for at least one message. `recv_many` returns 0 only when
-            // the channel is closed and empty, which is our exit signal.
-            if self.rx.recv_many(&mut batch, self.batch_max).await == 0 {
-                break;
+            // Wait for at least one message, or a rules tick. `recv_many`
+            // returns 0 only when the channel is closed and empty, which is
+            // our exit signal.
+            tokio::select! {
+                n = self.rx.recv_many(&mut batch, self.batch_max) => {
+                    if n == 0 { break; }
+                }
+                _ = tick.tick() => {
+                    let alerts = self.engine.tick(now_millis());
+                    self.handle_alerts(alerts).await;
+                    continue;
+                }
             }
             // Then linger briefly to fill the batch: fewer, larger
             // transactions mean much higher throughput for a few ms of
@@ -80,7 +99,9 @@ impl Writer {
             let depth = u64::try_from(self.rx.len()).unwrap_or(u64::MAX);
             self.metrics.queue_depth.store(depth, Ordering::Relaxed);
 
-            let _committed = self.flush(&mut batch).await;
+            if let Some(committed) = self.flush(&mut batch).await {
+                self.evaluate_rules(&committed).await;
+            }
             batch.clear(); // already empty unless flush gave up; never re-flush
             if closed {
                 break;
@@ -184,6 +205,95 @@ impl Writer {
             duplicates,
             heartbeats,
         })
+    }
+
+    /// Feeds committed data to the pure engine and handles its output.
+    async fn evaluate_rules(&mut self, committed: &Committed) {
+        let now = now_millis();
+        let mut alerts = Vec::new();
+        for row in &committed.inserted {
+            let sample = Sample {
+                ts: row.ts.timestamp_millis(),
+                battery_pct: row.battery_pct,
+                temp_c: row.temp_c,
+            };
+            alerts.extend(
+                self.engine
+                    .apply(&row.vehicle_id, Input::Sample(sample), now),
+            );
+        }
+        for (vehicle_id, _) in &committed.heartbeats {
+            alerts.extend(self.engine.apply(vehicle_id, Input::Heartbeat, now));
+        }
+        let tracked = u64::try_from(self.engine.len()).unwrap_or(u64::MAX);
+        self.metrics
+            .rules_vehicles
+            .store(tracked, Ordering::Relaxed);
+        self.handle_alerts(alerts).await;
+    }
+
+    /// Store first, then publish, and only if the store changed something.
+    ///
+    /// The database is the source of truth: `GET /alerts` reads it, and the
+    /// MQTT publish is a notification on top. A crash after the store but
+    /// before the publish loses only the notification. The production fix is
+    /// a transactional outbox, which is the same pattern as reliably emitting
+    /// payment webhooks.
+    async fn handle_alerts(&self, alerts: Vec<Alert>) {
+        for alert in alerts {
+            match self.store_alert(&alert).await {
+                Ok(true) => {}
+                Ok(false) => continue, // already in that state: nothing to announce
+                Err(e) => {
+                    inc(&self.metrics.alert_db_errors);
+                    error!(vehicle = %alert.vehicle_id, kind = %alert.kind, error = %e, "could not persist alert");
+                    continue;
+                }
+            }
+            match alert.state {
+                AlertState::Raised => inc(&self.metrics.alerts_raised),
+                AlertState::Cleared => inc(&self.metrics.alerts_cleared),
+            }
+            info!(vehicle = %alert.vehicle_id, kind = %alert.kind, state = ?alert.state, message = %alert.message, "alert");
+
+            let published = serde_json::to_vec(&alert)
+                .map_err(|e| e.to_string())
+                .and_then(|payload| {
+                    self.client
+                        .try_publish(
+                            topics::alerts(&alert.vehicle_id),
+                            QoS::AtLeastOnce,
+                            false,
+                            payload,
+                        )
+                        .map_err(|e| e.to_string())
+                });
+            if let Err(e) = published {
+                inc(&self.metrics.alert_publish_errors);
+                warn!(vehicle = %alert.vehicle_id, error = %e, "alert stored but not published");
+            }
+        }
+    }
+
+    /// Returns whether the row changed. Retries briefly, since alerts are
+    /// rare and worth a couple of attempts.
+    async fn store_alert(&self, alert: &Alert) -> Result<bool, sqlx::Error> {
+        let mut attempt = 0;
+        loop {
+            let result = async {
+                let mut conn = self.pool.acquire().await?;
+                fleet_db::alerts::apply(&mut conn, alert).await
+            }
+            .await;
+            match result {
+                Ok(changed) => return Ok(changed.is_some()),
+                Err(e) if attempt >= 2 => return Err(e),
+                Err(_) => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(100 * attempt)).await;
+                }
+            }
+        }
     }
 
     /// Acks in the order the messages were received, as MQTT 3.1.1 requires

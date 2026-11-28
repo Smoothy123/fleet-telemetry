@@ -4,10 +4,12 @@
 //! (simulator, ingestor, rules, api) agrees on one wire format and one topic
 //! layout, and the compiler catches it when one side changes.
 
+pub mod alerts;
 pub mod messages;
 pub mod topics;
 pub mod validate;
 
+pub use alerts::{Alert, AlertKind, AlertState};
 pub use messages::{AckStatus, Command, CommandAck, Heartbeat, Telemetry};
 pub use topics::{MessageKind, TopicError, VehicleTopic};
 pub use validate::ValidationError;

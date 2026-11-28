@@ -6,6 +6,7 @@
 //! the transaction dereferences to its underlying connection, so the same
 //! function works inside or outside a transaction.
 
+pub mod alerts;
 pub mod telemetry;
 pub mod vehicles;
 

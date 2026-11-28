@@ -47,9 +47,41 @@ pub struct Config {
 
     #[arg(long, env = "METRICS_ADDR", default_value = "0.0.0.0:9100")]
     pub metrics_addr: SocketAddr,
+
+    /// Raise low_battery when battery < this for LOW_BATTERY_HOLD_SECS.
+    /// Clears at this + 5.
+    #[arg(long, env = "LOW_BATTERY_PCT", default_value_t = 20.0)]
+    pub low_battery_pct: f64,
+
+    #[arg(long, env = "LOW_BATTERY_HOLD_SECS", default_value_t = 30)]
+    pub low_battery_hold_secs: u64,
+
+    /// Raise high_temp immediately above this. Clears at this - 5.
+    #[arg(long, env = "HIGH_TEMP_C", default_value_t = 90.0)]
+    pub high_temp_c: f64,
+
+    /// Raise offline after this long without telemetry or heartbeats.
+    #[arg(long, env = "OFFLINE_AFTER_SECS", default_value_t = 30)]
+    pub offline_after_secs: u64,
+}
+
+fn secs_to_ms(secs: u64) -> i64 {
+    i64::try_from(secs.saturating_mul(1000)).unwrap_or(i64::MAX)
 }
 
 impl Config {
+    pub fn rule_config(&self) -> rules::RuleConfig {
+        rules::RuleConfig {
+            low_battery_pct: self.low_battery_pct,
+            low_battery_hold_ms: secs_to_ms(self.low_battery_hold_secs),
+            low_battery_clear_pct: self.low_battery_pct + 5.0,
+            high_temp_c: self.high_temp_c,
+            high_temp_hold_ms: 0,
+            high_temp_clear_c: self.high_temp_c - 5.0,
+            offline_after_ms: secs_to_ms(self.offline_after_secs),
+        }
+    }
+
     pub fn linger(&self) -> Duration {
         Duration::from_millis(self.batch_linger_ms)
     }

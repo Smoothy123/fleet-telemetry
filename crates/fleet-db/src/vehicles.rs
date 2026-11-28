@@ -72,14 +72,17 @@ pub async fn get(
     .await
 }
 
-/// Vehicles seen since `since`. Used at startup to seed offline detection.
-pub async fn seen_since(
+/// Vehicles to load into the rules engine at startup: those seen since
+/// `since`, plus any with an active alert (so that alert can still clear).
+pub async fn for_rules_restore(
     conn: &mut PgConnection,
     since: DateTime<Utc>,
 ) -> Result<Vec<VehicleRow>, sqlx::Error> {
     sqlx::query_as::<_, VehicleRow>(
         "SELECT vehicle_id, first_seen_at, last_seen_at
-         FROM vehicles WHERE last_seen_at >= $1",
+         FROM vehicles
+         WHERE last_seen_at >= $1
+            OR vehicle_id IN (SELECT vehicle_id FROM alerts WHERE cleared_at IS NULL)",
     )
     .bind(since)
     .fetch_all(conn)
