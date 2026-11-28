@@ -42,6 +42,7 @@ fn config(client_id: &str) -> Config {
         persistent_session: false,
         offline_after_secs: 30,
         command_ttl_secs: 60,
+        rollout_tick_ms: 200,
     }
 }
 

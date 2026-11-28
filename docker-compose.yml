@@ -94,6 +94,7 @@ services:
       SIM_VEHICLES: "50"
       SIM_DUPLICATE_RATE: "0.02"
       SIM_OVERHEAT_RATE: "0.1"
+      SIM_OTA_FAILURE_RATE: "0.1" # 10% of vehicles fail OTA installs (demos rollout halts)
     depends_on:
       # Start publishing only once the ingestor is subscribed.
       ingestor: { condition: service_healthy }

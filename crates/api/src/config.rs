@@ -40,4 +40,8 @@ pub struct Config {
     /// Commands with no ack after this many seconds become `expired`.
     #[arg(long, env = "COMMAND_TTL_SECS", default_value_t = 60)]
     pub command_ttl_secs: u64,
+
+    /// How often the rollout controller re-evaluates active rollouts.
+    #[arg(long, env = "ROLLOUT_TICK_MS", default_value_t = 2000)]
+    pub rollout_tick_ms: u64,
 }

@@ -43,6 +43,11 @@ pub struct Args {
     #[arg(long, env = "SIM_OVERHEAT_RATE", default_value_t = 0.0, value_parser = probability)]
     pub overheat_rate: f64,
 
+    /// Fraction of vehicles (0.0 to 1.0) whose OTA install fails: they reject
+    /// `ota_update` (demos rollout auto-halt).
+    #[arg(long, env = "SIM_OTA_FAILURE_RATE", default_value_t = 0.0, value_parser = probability)]
+    pub ota_failure_rate: f64,
+
     /// Stop after this many seconds, counted from when the last vehicle has
     /// been started. Runs until Ctrl-C if not set.
     #[arg(long, env = "SIM_DURATION_SECS")]

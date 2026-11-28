@@ -90,7 +90,17 @@ curl -XPOST localhost:8080/vehicles/veh-0001/commands \
      -H 'content-type: application/json' -H 'Idempotency-Key: req-42' \
      -d '{"name":"lock"}'                                      # 202 + command; retry with same key -> 200, not re-sent
 curl localhost:8080/commands/<id>                              # pending -> sent -> accepted | rejected | failed | expired
+
+# Staged OTA rollout: 10% canary; halt if failures exceed 5% of vehicles targeted so far
+curl -XPOST localhost:8080/rollouts -H 'content-type: application/json' \
+     -d '{"version":"3.1.0","canary_pct":10,"failure_threshold_pct":5,"vehicle_ids":["veh-0000","veh-0001","..."]}'
+curl localhost:8080/rollouts/<id>     # status canary -> full -> completed | halted, with per-stage counts
 ```
+
+The demo simulator fails 10% of OTA installs (`SIM_OTA_FAILURE_RATE`). A live run on the 50 demo
+vehicles: with a 50% threshold, 3.1.0 passed its 5-vehicle canary, expanded, and completed
+(8/50 installs failed). With a 0% threshold, 3.2.0's canary (a different 5 vehicles) had 2
+failures and halted, so the other 45 vehicles never received it.
 
 ### Development
 
@@ -196,6 +206,29 @@ no sleeps or mocks).
 - A sweeper marks commands with no ack after the TTL as `expired` (partial index on in-flight
   rows), so a command to an offline vehicle doesn't stay `sent` forever.
 
+### Staged OTA rollouts (stretch goal)
+
+`POST /rollouts` records the whole plan atomically: targets split into a *canary* slice and the
+rest. A controller loop in the API then, for each active rollout, every tick:
+
+1. **dispatches** any target in an active stage that has no command yet, through the same
+   idempotent path as `POST /commands`, with key `rollout:{id}`;
+2. **tallies** outcomes by joining targets to `commands` (one source of truth: acks and the
+   expiry sweeper update commands; rejected, failed and expired all count as failures);
+3. **decides** with a pure function, `rules::rollout::decide(stage, canary, full, threshold)`
+   → wait | expand | complete | halt;
+4. **applies** the decision with a conditional `UPDATE … WHERE status = $from`.
+
+- **Halt rule:** halt once `failed / targeted-so-far` exceeds the threshold. That's the earliest
+  moment the breach is *certain* (even if every pending vehicle succeeds), so one early failure
+  among 50 pending doesn't trip it, and a doomed canary halts without waiting for stragglers.
+- **Canary selection:** vehicles are ordered by a stable FNV-1a hash of `(rollout id, vehicle
+  id)`, and the first ⌈pct⌉% become the canary. That's deterministic, unbiased by id order, and
+  different per rollout, so the same cars aren't always the guinea pigs.
+- **Crash- and replica-safe:** if the API dies between "status = full" and dispatching, the next
+  tick dispatches the missing targets. The idempotency key means no vehicle gets an update twice.
+  The conditional UPDATE means only one controller wins each transition.
+
 ### Separate MQTT connections for consuming and publishing
 
 This was found by the load test (below). rumqttc sends our publishes **and** our PUBACKs
@@ -216,6 +249,8 @@ test (`alert_storm.rs`) fails on the old code and passes on the new.
 | `alerts (vehicle_id, raised_at DESC)`, `(raised_at DESC)` | `/alerts` |
 | `commands UNIQUE (vehicle_id, idempotency_key) WHERE key IS NOT NULL` | idempotent POST |
 | `commands (created_at) WHERE status IN ('pending','sent')` | expiry sweep only scans in-flight rows |
+| `rollouts (created_at) WHERE status IN ('canary','full')` | controller polls only active rollouts |
+| `rollout_targets (rollout_id, stage) WHERE command_id IS NULL` | "undispatched targets of a stage" |
 
 ## Measured results
 
@@ -281,6 +316,7 @@ The first 4× run **stored only 17,530 of 252,566 messages**. Working through it
 | DB integration (`#[sqlx::test]`, fresh DB per test) | in-batch and cross-batch dedup; `last_seen` never rewinds; latest/history ordering; idempotent alert raise/clear; ack races |
 | Pipeline integration (real rumqttd + Postgres) | **replayed messages create zero duplicate rows**; poison messages don't block; no loss across an ingestor restart; alerts raised, published and cleared in order; alert storm doesn't stall ingestion |
 | API integration (router in-process + real broker + fake vehicle) | all endpoints, validation, command lifecycle, idempotency key, rejection reasons |
+| Rollouts (pure + integration) | decision table, canary selection; healthy rollout canary → full → completed with one OTA per vehicle; failing canary halts and the rest of the fleet gets nothing |
 
 ## Limitations
 
@@ -317,5 +353,7 @@ The first 4× run **stored only 17,530 of 252,566 messages**. Working through it
    `vehicles/{its-id}/#`), plus API authn/z and per-tenant isolation.
 6. **Observability**: scrape `/metrics` into Prometheus, alert on queue depth, ack lag, DB errors
    and p99 latency, and trace from device timestamp through broker to commit.
-7. **OTA as a first-class workflow**: staged rollouts, automatic halt on failure rate, signed
-   artifacts and resumable downloads.
+7. **OTA beyond this prototype**: here the vehicle's ack *is* the install result. Real OTA
+   needs progress reporting (downloading → installing → rebooted → healthy on the new version,
+   checked through telemetry), signed artifacts, resumable downloads, more stages (1% → 10% →
+   50% → 100%) with soak time between them, and automatic rollback.

@@ -6,7 +6,6 @@
 //! runs.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -14,14 +13,12 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use fleet_core::{Command, topics};
 use fleet_db::alerts::StatusFilter;
-use fleet_db::commands::{CreateError, Created, NewCommand};
-use rumqttc::QoS;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::commands::Dispatched;
 use crate::error::ApiError;
 
 pub fn router(state: AppState) -> Router {
@@ -37,19 +34,24 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/commands/{id}", get(get_command))
         .route("/alerts", get(list_alerts))
+        .route(
+            "/rollouts",
+            post(crate::rollouts::create).get(crate::rollouts::list),
+        )
+        .route("/rollouts/{id}", get(crate::rollouts::get))
         .with_state(state)
 }
 
 const MAX_LIMIT: i64 = 10_000;
 
 /// Parses and validates a vehicle id from the path.
-fn vehicle_id(raw: &str) -> Result<&str, ApiError> {
+pub(crate) fn vehicle_id(raw: &str) -> Result<&str, ApiError> {
     fleet_core::topics::validate_vehicle_id(raw)
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     Ok(raw)
 }
 
-fn limit(requested: Option<i64>, default: i64) -> Result<i64, ApiError> {
+pub(crate) fn limit(requested: Option<i64>, default: i64) -> Result<i64, ApiError> {
     match requested.unwrap_or(default) {
         n @ 1..=MAX_LIMIT => Ok(n),
         n => Err(ApiError::BadRequest(format!(
@@ -236,62 +238,12 @@ async fn send_command(
     if fleet_db::vehicles::get(&mut conn, vehicle).await?.is_none() {
         return Err(ApiError::NotFound(format!("unknown vehicle `{vehicle}`")));
     }
+    drop(conn); // return the connection to the pool before dispatching
 
-    let created = fleet_db::commands::create(
-        &mut conn,
-        NewCommand {
-            id: Uuid::new_v4(),
-            vehicle_id: vehicle,
-            name,
-            params: &body.params,
-            idempotency_key: key.as_deref(),
-        },
-    )
-    .await;
-    let row = match created {
-        Ok(Created::New(row)) => row,
-        Ok(Created::Existing(row)) => return Ok((StatusCode::OK, Json(row))),
-        Err(CreateError::KeyReuse { .. }) => {
-            return Err(ApiError::Conflict(
-                "Idempotency-Key was already used with a different command".into(),
-            ));
-        }
-        Err(CreateError::Db(e)) => return Err(e.into()),
-    };
-
-    let payload = serde_json::to_vec(&Command {
-        command_id: row.id.to_string(),
-        name: row.name.clone(),
-        params: row.params.clone(),
-    })
-    .map_err(|e| ApiError::Internal(e.into()))?;
-
-    // `publish` resolves once the message is queued in the MQTT client, not
-    // when the broker confirms it. The timeout stops a long broker outage
-    // (full queue) from hanging the request.
-    let publish = s
-        .mqtt
-        .publish(topics::commands(vehicle), QoS::AtLeastOnce, false, payload);
-    match tokio::time::timeout(Duration::from_secs(5), publish).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            fleet_db::commands::mark_failed(&mut conn, row.id, &e.to_string()).await?;
-            return Err(ApiError::Unavailable("could not publish command".into()));
-        }
-        Err(_) => {
-            fleet_db::commands::mark_failed(&mut conn, row.id, "broker unavailable").await?;
-            return Err(ApiError::Unavailable("broker unavailable".into()));
-        }
+    match crate::commands::dispatch(&s, vehicle, name, &body.params, key.as_deref()).await? {
+        Dispatched::New(row) => Ok((StatusCode::ACCEPTED, Json(row))),
+        Dispatched::Existing(row) => Ok((StatusCode::OK, Json(row))),
     }
-    let row = match fleet_db::commands::mark_sent(&mut conn, row.id).await? {
-        Some(sent) => sent,
-        // The ack already arrived and moved it past `sent`.
-        None => fleet_db::commands::get(&mut conn, row.id)
-            .await?
-            .unwrap_or(row),
-    };
-    tracing::info!(command_id = %row.id, vehicle, name = %row.name, "command sent");
-    Ok((StatusCode::ACCEPTED, Json(row)))
 }
 
 async fn get_command(

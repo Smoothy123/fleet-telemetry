@@ -43,6 +43,7 @@ pub struct Settings {
     pub overheat_rate: f64,
     /// Identifies this "boot" of the vehicles; see `model::first_msg_id`.
     pub boot_id: u32,
+    pub ota_failure_rate: f64,
 }
 
 /// How many requests can wait between the publisher and the event loop.
@@ -74,6 +75,11 @@ pub async fn run(
 
     let (client, eventloop) = AsyncClient::new(opts, REQUEST_CHANNEL_CAP);
 
+    // Fault injection, decided once per vehicle from its seed so a run is
+    // reproducible: does this vehicle's OTA install fail?
+    let ota_fails = settings.ota_failure_rate > 0.0
+        && StdRng::seed_from_u64(seed ^ 0x07A0_07A0).random_bool(settings.ota_failure_rate);
+
     // `client.clone()` is cheap: AsyncClient is just a channel sender.
     let mut eventloop_task = tokio::spawn(drive_eventloop(
         eventloop,
@@ -81,6 +87,7 @@ pub async fn run(
         vehicle_id.clone(),
         Arc::clone(&stats),
         shutdown.clone(),
+        ota_fails,
     ));
 
     let result = publish_loop(&vehicle_id, &client, &settings, &stats, seed, &shutdown).await;
@@ -220,6 +227,7 @@ async fn drive_eventloop(
     vehicle_id: String,
     stats: Arc<Stats>,
     shutdown: CancellationToken,
+    ota_fails: bool,
 ) {
     let commands_topic = topics::commands(&vehicle_id);
     let acks_topic = topics::acks(&vehicle_id);
@@ -250,6 +258,7 @@ async fn drive_eventloop(
                     &p.payload,
                     &mut recent_commands,
                     &stats,
+                    ota_fails,
                 );
             }
             Ok(Event::Incoming(Packet::PubAck(_))) => inc(&stats.pubacks_received),
@@ -286,6 +295,7 @@ fn handle_command(
     payload: &[u8],
     recent: &mut RecentIds,
     stats: &Stats,
+    ota_fails: bool,
 ) {
     inc(&stats.commands_received);
     let cmd: Command = match serde_json::from_slice(payload) {
@@ -305,7 +315,7 @@ fn handle_command(
         info!(vehicle = %vehicle_id, command_id = %cmd.command_id, "duplicate command; re-sending ack only");
     }
 
-    let ack = commands::respond(&cmd, vehicle_id, now_millis());
+    let ack = commands::respond(&cmd, vehicle_id, now_millis(), ota_fails);
     match serde_json::to_vec(&ack) {
         Ok(bytes) => match client.try_publish(acks_topic, QoS::AtLeastOnce, false, bytes) {
             Ok(()) => inc(&stats.acks_sent),

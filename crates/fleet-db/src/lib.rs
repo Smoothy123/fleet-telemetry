@@ -8,6 +8,7 @@
 
 pub mod alerts;
 pub mod commands;
+pub mod rollouts;
 pub mod telemetry;
 pub mod vehicles;
 

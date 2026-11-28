@@ -50,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
         duplicate_rate: args.duplicate_rate,
         overheat_rate: args.overheat_rate,
         boot_id: boot_id(),
+        ota_failure_rate: args.ota_failure_rate,
     });
 
     let reporter = tokio::spawn(report_stats(Arc::clone(&stats), shutdown.clone()));

@@ -93,6 +93,7 @@ dependencies = [
  "fleet-core",
  "fleet-db",
  "fleet-runtime",
+ "rules",
  "rumqttc",
  "serde",
  "serde_json",

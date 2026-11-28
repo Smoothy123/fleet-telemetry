@@ -1,8 +1,10 @@
 //! The API as a library, so tests can drive the real router in-process.
 
+pub mod commands;
 pub mod config;
 pub mod error;
 pub mod mqtt;
+pub mod rollouts;
 pub mod routes;
 
 use std::sync::Arc;
@@ -70,18 +72,24 @@ impl Api {
         ));
         let ttl =
             chrono::Duration::seconds(i64::try_from(cfg.command_ttl_secs).unwrap_or(i64::MAX));
-        let sweeper = tokio::spawn(expire_commands(db.clone(), ttl, shutdown));
+        let sweeper = tokio::spawn(expire_commands(db.clone(), ttl, shutdown.clone()));
 
         let offline_after =
             chrono::Duration::seconds(i64::try_from(cfg.offline_after_secs).unwrap_or(i64::MAX));
+        let state = AppState {
+            db,
+            mqtt,
+            mqtt_connected: connected,
+            offline_after,
+        };
+        let controller = tokio::spawn(rollouts::controller(
+            state.clone(),
+            Duration::from_millis(cfg.rollout_tick_ms.max(50)),
+            shutdown,
+        ));
         Self {
-            state: AppState {
-                db,
-                mqtt,
-                mqtt_connected: connected,
-                offline_after,
-            },
-            tasks: vec![eventloop_task, sweeper, publisher_task],
+            state,
+            tasks: vec![eventloop_task, sweeper, publisher_task, controller],
             publisher_stop,
         }
     }

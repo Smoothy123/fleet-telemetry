@@ -5,13 +5,19 @@ use std::collections::{HashSet, VecDeque};
 use fleet_core::{AckStatus, Command, CommandAck, EpochMillis};
 
 /// Commands this fake vehicle knows how to run.
-pub const KNOWN_COMMANDS: &[&str] = &["lock", "unlock", "horn", "reboot"];
+pub const KNOWN_COMMANDS: &[&str] = &["lock", "unlock", "horn", "reboot", "ota_update"];
 
 /// Builds the ack for a command. Unknown command names are rejected with a
 /// reason rather than ignored, so the API can show the operator *why* a
-/// command failed.
-pub fn respond(cmd: &Command, vehicle_id: &str, now: EpochMillis) -> CommandAck {
-    let (status, reason) = if KNOWN_COMMANDS.contains(&cmd.name.as_str()) {
+/// command failed. `ota_fails` is fault injection: this vehicle's firmware
+/// install fails (for demoing rollout halts).
+pub fn respond(cmd: &Command, vehicle_id: &str, now: EpochMillis, ota_fails: bool) -> CommandAck {
+    let (status, reason) = if cmd.name == "ota_update" && ota_fails {
+        (
+            AckStatus::Rejected,
+            Some("install failed: image signature verification error".to_owned()),
+        )
+    } else if KNOWN_COMMANDS.contains(&cmd.name.as_str()) {
         (AckStatus::Accepted, None)
     } else {
         (
@@ -89,13 +95,28 @@ mod tests {
             ("", AckStatus::Rejected, true),
         ];
         for (name, status, has_reason) in cases {
-            let ack = respond(&cmd(name), "veh-0001", 5);
+            let ack = respond(&cmd(name), "veh-0001", 5, false);
             assert_eq!(ack.status, status, "command {name:?}");
             assert_eq!(ack.reason.is_some(), has_reason, "command {name:?}");
             assert_eq!(ack.command_id, "c-1");
             assert_eq!(ack.vehicle_id, "veh-0001");
             assert_eq!(ack.ts, 5);
         }
+    }
+
+    #[test]
+    fn ota_fault_injection_only_affects_ota() {
+        assert_eq!(
+            respond(&cmd("ota_update"), "v", 0, false).status,
+            AckStatus::Accepted
+        );
+        let failed = respond(&cmd("ota_update"), "v", 0, true);
+        assert_eq!(failed.status, AckStatus::Rejected);
+        assert!(failed.reason.unwrap().contains("install failed"));
+        assert_eq!(
+            respond(&cmd("lock"), "v", 0, true).status,
+            AckStatus::Accepted
+        );
     }
 
     #[test]

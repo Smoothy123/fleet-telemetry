@@ -17,6 +17,8 @@
 //!   can only be noticed by our own clock, since a silent vehicle sends no
 //!   timestamps.
 
+pub mod rollout;
+
 use std::collections::HashMap;
 
 use fleet_core::{Alert, AlertKind, AlertState, EpochMillis};
