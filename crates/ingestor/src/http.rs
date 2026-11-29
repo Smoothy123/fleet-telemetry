@@ -48,7 +48,12 @@ async fn ready(State(m): State<Arc<Metrics>>) -> impl IntoResponse {
 
 async fn render(State(m): State<Arc<Metrics>>) -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+        [
+            (header::CONTENT_TYPE, "text/plain; version=0.0.4"),
+            // The API's dashboard (port 8080) reads these counters from the
+            // browser, which is a different origin. Read-only and local.
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        ],
         m.render(),
     )
 }

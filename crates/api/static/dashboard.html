@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fleet-telemetry live</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb; --border: rgba(11,11,11,0.10);
+    --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9; --track: #e1e0d9;
+    --accent: #2a78d6;
+    --good: #0ca30c; --good-text: #006300; --warning: #fab219; --critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19; --border: rgba(255,255,255,0.10);
+      --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --track: #383835;
+      --accent: #3987e5; --good-text: #0ca30c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .sub { color: var(--ink-2); font-size: 13px; }
+  .chips { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+          border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; color: var(--ink-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.good { background: var(--good); } .dot.bad { background: var(--critical); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0 0 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .tile .label { font-size: 12.5px; color: var(--ink-2); }
+  .tile .value { font-size: 28px; font-weight: 600; line-height: 1.2; margin-top: 2px; }
+  .tile .note { font-size: 12px; color: var(--muted); }
+  .spark { display: block; width: 100%; height: 28px; margin-top: 4px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .side { display: grid; gap: 12px; align-content: start; }
+  .fleet { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+  .veh { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 12px; }
+  .veh .id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; display: flex; align-items: center; gap: 6px; }
+  .veh.offline { opacity: 0.55; }
+  .veh.hot { border-color: var(--critical); box-shadow: inset 0 0 0 1px var(--critical); }
+  .meter { height: 6px; border-radius: 3px; background: var(--track); margin: 6px 0 4px; overflow: hidden; }
+  .meter > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+  .meter > span.low { background: var(--warning); }
+  .veh .row { display: flex; justify-content: space-between; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .veh .row .hot { color: var(--critical); font-weight: 600; }
+  .list { display: grid; gap: 8px; max-height: 360px; overflow: auto; }
+  .alert { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: baseline; font-size: 12.5px;
+           padding-bottom: 8px; border-bottom: 1px solid var(--grid); }
+  .badge { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+  .badge.critical { background: color-mix(in srgb, var(--critical) 14%, transparent); color: var(--critical); }
+  .badge.warning { background: color-mix(in srgb, var(--warning) 22%, transparent); color: var(--ink); }
+  .badge.good { background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good-text); }
+  .badge.neutral { background: var(--grid); color: var(--ink-2); }
+  .alert .who { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+  .alert .ago { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .alert .msg { grid-column: 2 / 4; color: var(--ink-2); }
+  .rollout { padding-bottom: 10px; border-bottom: 1px solid var(--grid); }
+  .rollout:last-child { border-bottom: 0; padding-bottom: 0; }
+  .rollout .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .rollout .ver { font-weight: 600; }
+  .stage { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: center; font-size: 12px;
+           color: var(--ink-2); margin-top: 6px; }
+  .seg { display: flex; gap: 2px; height: 8px; border-radius: 999px; overflow: hidden; background: var(--track); }
+  .seg > span { display: block; height: 100%; }
+  .seg .ok { background: var(--good); } .seg .fail { background: var(--critical); }
+  .legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--ink-2); margin-top: 8px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
+  .reason { font-size: 12px; color: var(--critical); margin-top: 6px; }
+  .empty { color: var(--muted); font-size: 12.5px; }
+  .error { color: var(--critical); font-size: 12.5px; margin-bottom: 12px; display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>fleet-telemetry</h1>
+    <span class="sub" id="sub">live · refreshes every 2 s</span>
+    <div class="chips" id="chips"></div>
+  </header>
+  <div class="error" id="error"></div>
+  <section class="tiles" id="tiles"></section>
+  <div class="layout">
+    <section class="card">
+      <h2 id="fleet-title">Fleet</h2>
+      <div class="fleet" id="fleet"></div>
+    </section>
+    <div class="side">
+      <section class="card">
+        <h2 id="alerts-title">Active alerts</h2>
+        <div class="list" id="alerts"></div>
+      </section>
+      <section class="card">
+        <h2>OTA rollouts</h2>
+        <div class="list" id="rollouts"></div>
+        <div class="legend"><span><i style="background:var(--good)"></i>installed</span><span><i style="background:var(--critical)"></i>failed</span><span><i style="background:var(--track)"></i>pending</span></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+// Everything is built with textContent, never innerHTML: alert messages and
+// vehicle ids come from devices and must not be able to inject markup.
+const POLL_MS = 2000;
+const METRICS_URL = `${location.protocol}//${location.hostname}:9100/metrics`;
+const throughput = [];          // rows/s samples for the sparkline (last 2 min)
+let lastInserted = null, lastAt = null;
+
+function el(tag, props = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'style') n.style.cssText = v;
+    else n.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c != null) n.append(c instanceof Node ? c : String(c));
+  return n;
+}
+const fmt = n => n == null || Number.isNaN(n) ? '—'
+  : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : Math.round(n).toLocaleString();
+const ago = iso => { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
+async function json(path) { const r = await fetch(path, { cache: 'no-store' }); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r.json(); }
+
+function parseMetrics(text) {
+  const m = {};
+  for (const line of text.split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    const i = line.lastIndexOf(' ');
+    m[line.slice(0, i)] = Number(line.slice(i + 1));
+  }
+  return m;
+}
+
+function sparkline(values) {
+  const w = 160, h = 28, pad = 3;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.setAttribute('class', 'spark');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Rows per second, last 2 minutes');
+  if (values.length < 2) return svg;
+  const max = Math.max(1, ...values);
+  const pts = values.map((v, i) => [pad + i * (w - 2 * pad) / (values.length - 1), h - pad - v / max * (h - 2 * pad)]);
+  const line = document.createElementNS(svg.namespaceURI, 'polyline');
+  line.setAttribute('points', pts.map(p => p.join(',')).join(' '));
+  line.setAttribute('fill', 'none'); line.setAttribute('stroke', 'var(--muted)'); line.setAttribute('stroke-width', '2');
+  line.setAttribute('vector-effect', 'non-scaling-stroke'); line.setAttribute('stroke-linejoin', 'round');
+  const last = document.createElementNS(svg.namespaceURI, 'circle');
+  const [x, y] = pts.at(-1);
+  last.setAttribute('cx', x); last.setAttribute('cy', y); last.setAttribute('r', '3'); last.setAttribute('fill', 'var(--accent)');
+  const title = document.createElementNS(svg.namespaceURI, 'title');
+  title.textContent = `Rows per second, last ${values.length} samples (peak ${fmt(max)})`;
+  svg.append(title, line, last);
+  return svg;
+}
+
+function tile(label, value, note, extra) {
+  return el('div', { class: 'card tile' }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value),
+    note ? el('div', { class: 'note' }, note) : null, extra || null);
+}
+
+function chip(name, ok) {
+  return el('span', { class: 'chip' }, el('span', { class: 'dot ' + (ok ? 'good' : 'bad') }), `${name} ${ok ? 'up' : 'down'}`);
+}
+
+const ALERT_STYLE = { offline: ['critical', 'Offline'], high_temp: ['critical', 'High temp'], low_battery: ['warning', 'Low battery'] };
+const ROLLOUT_STYLE = { canary: ['neutral', 'Canary'], full: ['neutral', 'Expanding'], completed: ['good', 'Completed'], halted: ['critical', 'Halted'] };
+
+function stageRow(name, c) {
+  const pending = Math.max(0, c.targeted - c.succeeded - c.failed);
+  const seg = el('div', { class: 'seg', role: 'img',
+    'aria-label': `${name}: ${c.succeeded} installed, ${c.failed} failed, ${pending} pending of ${c.targeted}` });
+  if (c.targeted > 0) {
+    if (c.succeeded) seg.append(el('span', { class: 'ok', style: `width:${100 * c.succeeded / c.targeted}%` }));
+    if (c.failed) seg.append(el('span', { class: 'fail', style: `width:${100 * c.failed / c.targeted}%` }));
+  }
+  const text = c.failed ? `${c.succeeded}/${c.targeted} · ${c.failed} failed` : `${c.succeeded}/${c.targeted}`;
+  return el('div', { class: 'stage' }, el('span', {}, name), seg, el('span', {}, text));
+}
+
+async function refresh() {
+  const errors = [];
+  const [ready, stats, fleet, alerts, rollouts, metricsText] = await Promise.all([
+    fetch('/readyz', { cache: 'no-store' }).then(r => r.json()).catch(() => null),
+    json('/stats').catch(e => { errors.push(e.message); return null; }),
+    json('/fleet').catch(e => { errors.push(e.message); return []; }),
+    json('/alerts?status=active&limit=50').catch(e => { errors.push(e.message); return []; }),
+    json('/rollouts?limit=4').catch(e => { errors.push(e.message); return []; }),
+    fetch(METRICS_URL, { cache: 'no-store' }).then(r => r.text()).catch(() => null),
+  ]);
+  const details = await Promise.all(rollouts.map(r => json(`/rollouts/${r.id}`).catch(() => null)));
+  const metrics = metricsText ? parseMetrics(metricsText) : null;
+
+  // Throughput = change in the ingestor's inserted-rows counter between polls.
+  const now = Date.now();
+  if (metrics) {
+    const inserted = metrics['ingest_telemetry_inserted_total'];
+    if (lastInserted != null && inserted >= lastInserted) {
+      throughput.push((inserted - lastInserted) / ((now - lastAt) / 1000));
+      if (throughput.length > 60) throughput.shift();
+    }
+    lastInserted = inserted; lastAt = now;
+  }
+
+  document.getElementById('chips').replaceChildren(
+    chip('API', !!ready), chip('Database', !!ready?.db), chip('Broker', !!ready?.mqtt),
+    chip('Ingestor', !!metrics && metrics['ingest_mqtt_connected'] === 1));
+
+  const err = document.getElementById('error');
+  err.style.display = errors.length ? 'block' : 'none';
+  err.textContent = errors.length ? 'Some data could not be loaded: ' + errors.join('; ') : '';
+
+  const p95 = stats?.latency_p95_ms;
+  document.getElementById('tiles').replaceChildren(
+    tile('Vehicles online', stats ? fmt(stats.vehicles_online) : '—', `${fleet.length} seen in the last 10 min`),
+    tile('Rows stored', stats ? fmt(stats.telemetry_rows) : '—', 'one per (vehicle, msg_id)'),
+    tile('Throughput', throughput.length ? `${fmt(throughput.at(-1))}/s` : '—', 'rows committed per second', sparkline(throughput)),
+    tile('Duplicates dropped', metrics ? fmt(metrics['ingest_telemetry_duplicates_total']) : '—', 'by the unique constraint'),
+    tile('Ingest latency p95', p95 != null ? `${fmt(p95)} ms` : '—', 'device timestamp → commit, last 60 s'),
+    tile('Active alerts', stats ? fmt(stats.active_alerts) : '—', 'low battery, high temp, offline'));
+
+  // Online vehicles first, then by id, so live vehicles stay at the top.
+  fleet.sort((a, b) => (b.online - a.online) || a.vehicle_id.localeCompare(b.vehicle_id));
+  const online = fleet.filter(v => v.online).length;
+  document.getElementById('fleet-title').textContent = `Fleet · ${online} of ${fleet.length} online`;
+  document.getElementById('fleet').replaceChildren(...(fleet.length ? fleet.map(v => {
+    const hot = v.temp_c != null && v.temp_c > 90, low = v.battery_pct != null && v.battery_pct < 20;
+    return el('div', { class: 'veh' + (v.online ? '' : ' offline') + (hot && v.online ? ' hot' : ''),
+                       title: `${v.vehicle_id} · ${v.speed != null ? v.speed.toFixed(0) + ' km/h · ' : ''}last seen ${ago(v.last_seen_at)}` },
+      el('div', { class: 'id' }, el('span', { class: 'dot ' + (v.online ? 'good' : '') }), v.vehicle_id),
+      el('div', { class: 'meter', role: 'img', 'aria-label': `battery ${v.battery_pct?.toFixed(0) ?? 'unknown'}%` },
+        el('span', { class: low ? 'low' : '', style: `width:${Math.max(0, Math.min(100, v.battery_pct ?? 0))}%` })),
+      el('div', { class: 'row' }, el('span', {}, v.battery_pct != null ? `🔋 ${v.battery_pct.toFixed(0)}%` : '—'),
+        v.online ? el('span', { class: hot ? 'hot' : '' }, v.temp_c != null ? `${v.temp_c.toFixed(0)}°C` : '—')
+                 : el('span', {}, 'offline')));
+  }) : [el('div', { class: 'empty' }, 'No vehicles seen in the last 10 minutes. Is the simulator running?')]));
+
+  document.getElementById('alerts-title').textContent = `Active alerts · ${alerts.length}`;
+  document.getElementById('alerts').replaceChildren(...(alerts.length ? alerts.map(a => {
+    const [cls, label] = ALERT_STYLE[a.kind] || ['neutral', a.kind];
+    return el('div', { class: 'alert' }, el('span', { class: 'badge ' + cls }, (cls === 'critical' ? '▲ ' : '● ') + label),
+      el('span', { class: 'who' }, a.vehicle_id), el('span', { class: 'ago' }, ago(a.raised_at)),
+      el('span', { class: 'msg' }, a.message));
+  }) : [el('div', { class: 'empty' }, 'No active alerts.')]));
+
+  document.getElementById('rollouts').replaceChildren(...(details.filter(Boolean).length ? details.filter(Boolean).map(r => {
+    const [cls, label] = ROLLOUT_STYLE[r.status] || ['neutral', r.status];
+    return el('div', { class: 'rollout' },
+      el('div', { class: 'top' }, el('span', { class: 'ver' }, `v${r.version}`),
+        el('span', { class: 'badge ' + cls }, label)),
+      stageRow('Canary', r.canary), stageRow('Rest', r.full),
+      r.halt_reason ? el('div', { class: 'reason' }, '✕ ' + r.halt_reason) : null);
+  }) : [el('div', { class: 'empty' }, 'No rollouts yet.')]));
+
+  document.getElementById('sub').textContent = `live · updated ${new Date().toLocaleTimeString()}`;
+}
+
+(async function loop() { try { await refresh(); } catch (e) { console.error(e); } setTimeout(loop, POLL_MS); })();
+</script>
+</body>
+</html>

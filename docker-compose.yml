@@ -54,7 +54,7 @@ services:
     environment:
       MQTT_HOST: broker
       DATABASE_URL: postgres://fleet:fleet@postgres:5432/fleet
-      OFFLINE_AFTER_SECS: "30"
+      OFFLINE_AFTER_SECS: "15" # short, so offline alerts show quickly in demos
     ports:
       - "9100:9100" # /metrics, /healthz, /readyz
     depends_on:
@@ -76,7 +76,7 @@ services:
     environment:
       MQTT_HOST: broker
       DATABASE_URL: postgres://fleet:fleet@postgres:5432/fleet
-      OFFLINE_AFTER_SECS: "30"
+      OFFLINE_AFTER_SECS: "15" # short, so offline alerts show quickly in demos
     ports:
       - "8080:8080"
     depends_on:
@@ -94,7 +94,8 @@ services:
       SIM_VEHICLES: "50"
       SIM_DUPLICATE_RATE: "0.02"
       SIM_OVERHEAT_RATE: "0.1"
-      SIM_OTA_FAILURE_RATE: "0.1" # 10% of vehicles fail OTA installs (demos rollout halts)
+      SIM_OTA_FAILURE_RATE: "0.1" # 10% of vehicles fail OTA installs
+      SIM_OTA_BAD_VERSIONS: "3.0.1-bad" # a known-bad build: fails on every vehicle (demo: canary halt)
     depends_on:
       # Start publishing only once the ingestor is subscribed.
       ingestor: { condition: service_healthy }

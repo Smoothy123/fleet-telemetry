@@ -48,6 +48,11 @@ pub struct Args {
     #[arg(long, env = "SIM_OTA_FAILURE_RATE", default_value_t = 0.0, value_parser = probability)]
     pub ota_failure_rate: f64,
 
+    /// Firmware versions that fail to install on every vehicle (a known-bad
+    /// build), comma-separated. Demos a rollout halting at its canary.
+    #[arg(long, env = "SIM_OTA_BAD_VERSIONS", value_delimiter = ',')]
+    pub ota_bad_versions: Vec<String>,
+
     /// Stop after this many seconds, counted from when the last vehicle has
     /// been started. Runs until Ctrl-C if not set.
     #[arg(long, env = "SIM_DURATION_SECS")]

@@ -23,6 +23,9 @@ use crate::error::ApiError;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .route("/", get(dashboard))
+        .route("/fleet", get(fleet))
+        .route("/stats", get(stats))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/vehicles", get(list_vehicles))
@@ -72,6 +75,45 @@ async fn ready(State(s): State<AppState>) -> impl IntoResponse {
         status,
         Json(serde_json::json!({ "db": db_ok, "mqtt": mqtt_ok })),
     )
+}
+
+/// The live demo dashboard: one static page, compiled into the binary, that
+/// polls the JSON endpoints below. No build step, no frontend framework.
+async fn dashboard() -> axum::response::Html<&'static str> {
+    axum::response::Html(include_str!("../static/dashboard.html"))
+}
+
+/// Recently seen vehicles with their latest reading, for the dashboard grid.
+async fn fleet(State(s): State<AppState>) -> Result<Json<Vec<FleetView>>, ApiError> {
+    let mut conn = s.db.acquire().await?;
+    let now = Utc::now();
+    let rows =
+        fleet_db::vehicles::fleet_snapshot(&mut conn, now - chrono::Duration::minutes(10), 500)
+            .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| FleetView {
+                online: now - r.last_seen_at < s.offline_after,
+                row: r,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+struct FleetView {
+    #[serde(flatten)]
+    row: fleet_db::vehicles::FleetRow,
+    online: bool,
+}
+
+async fn stats(
+    State(s): State<AppState>,
+) -> Result<Json<fleet_db::vehicles::FleetStats>, ApiError> {
+    let mut conn = s.db.acquire().await?;
+    Ok(Json(
+        fleet_db::vehicles::stats(&mut conn, Utc::now() - s.offline_after).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

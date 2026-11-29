@@ -8,8 +8,13 @@ serves data and sends commands back to vehicles.
 
 ```bash
 docker compose up --build        # broker, Postgres, ingestor, API and a 50-vehicle simulator
-curl localhost:8080/vehicles
+open http://localhost:8080       # live dashboard
 ```
+
+**Live demo:** `scripts/demo.sh` walks through the whole system in about 10 minutes. It covers
+replayed duplicates, a SIGKILLed ingestor losing nothing, a whole-fleet outage, idempotent
+commands, and a bad OTA release halting at its canary, checking each claim against the
+data as it goes. Run of show: [docs/DEMO.md](docs/DEMO.md).
 
 ## Architecture
 
@@ -74,7 +79,7 @@ docker compose logs -f ingestor              # JSON logs: batches, alerts
 
 | Port | Service |
 |---|---|
-| 8080 | API |
+| 8080 | API, and the live dashboard at `/` |
 | 9100 | ingestor `/metrics` (Prometheus), `/healthz`, `/readyz` |
 | 1883 | MQTT (rumqttd) |
 | 5432 | Postgres (`fleet` / `fleet`, local only) |
@@ -83,6 +88,8 @@ docker compose logs -f ingestor              # JSON logs: batches, alerts
 
 ```bash
 curl localhost:8080/vehicles                                   # with an `online` flag
+curl localhost:8080/fleet                                      # each recent vehicle + its latest reading (dashboard)
+curl localhost:8080/stats                                      # rows, vehicles online, active alerts, p95 latency (last 60 s)
 curl localhost:8080/vehicles/veh-0001/latest
 curl 'localhost:8080/vehicles/veh-0001/history?from=2026-11-29T10:00:00Z&to=2026-11-29T11:00:00Z&limit=500'
 curl 'localhost:8080/alerts?status=active'                     # active | cleared | all, optional vehicle_id
@@ -97,7 +104,8 @@ curl -XPOST localhost:8080/rollouts -H 'content-type: application/json' \
 curl localhost:8080/rollouts/<id>     # status canary -> full -> completed | halted, with per-stage counts
 ```
 
-The demo simulator fails 10% of OTA installs (`SIM_OTA_FAILURE_RATE`). A live run on the 50 demo
+The demo simulator fails 10% of OTA installs (`SIM_OTA_FAILURE_RATE`), and version `3.0.1-bad`
+fails on every vehicle (`SIM_OTA_BAD_VERSIONS`), so a canary halt can be shown on demand. A live run on the 50 demo
 vehicles: with a 50% threshold, 3.1.0 passed its 5-vehicle canary, expanded, and completed
 (8/50 installs failed). With a 0% threshold, 3.2.0's canary (a different 5 vehicles) had 2
 failures and halted, so the other 45 vehicles never received it.

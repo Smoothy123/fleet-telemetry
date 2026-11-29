@@ -253,6 +253,35 @@ async fn read_endpoints(pool: PgPool) {
     let (status, _) = call(&app, "GET", "/vehicles/bad%2Fid/latest", None, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // Dashboard + its data endpoints.
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&html).contains("fleet-telemetry"));
+    let (status, body) = call(&app, "GET", "/stats", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["telemetry_rows"], 20);
+    assert_eq!(body["vehicles_online"], 1);
+    let (status, body) = call(&app, "GET", "/fleet", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let me = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["vehicle_id"] == id.as_str())
+        .unwrap();
+    assert_eq!(me["online"], true);
+    assert_eq!(
+        me["battery_pct"], 69.0,
+        "latest sample (msg 19) is the newest by ts"
+    );
+
     let (status, body) = call(&app, "GET", "/alerts?status=all", None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.as_array().unwrap().is_empty());
